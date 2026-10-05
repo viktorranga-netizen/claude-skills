@@ -4,7 +4,7 @@
 
 OLD_CWD="$PWD"
 CWD="$(find /opt/test -maxdepth 2 -type d -name BACKLINK-MANAGER -print | sed 1q)"
-RUN_DIR=/opt/rundir/weekly-presentations
+RUN_DIR=/opt/rundir/weekly-clickup-review
 
 mkdir -p ${RUN_DIR}
 

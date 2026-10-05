@@ -24,7 +24,7 @@ Answering "which review tickets can close after this merge?" by reading every re
    ```bash
    ./scripts/latest-staging-commits.sh
    ```
-   This script auto-advances its own checkpoint file (`/opt/rundir/weekly-presentations/.last-reported-merge`) every time it runs, so each run reports only commits merged since the last time it was invoked. That's intentional — this skill is meant to run right after a staging->main promotion, so the checkpoint always reflects the review you're doing right now. Don't reset or work around the checkpoint unless the user asks for a specific past range.
+   This script auto-advances its own checkpoint file (`/opt/rundir/weekly-clickup-review/.last-reported-merge`) every time it runs, so each run reports only commits merged since the last time it was invoked. That's intentional — this skill is meant to run right after a staging->main promotion, so the checkpoint always reflects the review you're doing right now. Don't reset or work around the checkpoint unless the user asks for a specific past range.
 
 3. **Cross-reference.** Ticket IDs usually appear directly in commit subjects or branch names (e.g. `[86akp4qy6]`, `fix/86ak5vm66-...`). Match each review-ticket ID from step 1 against the commit log from step 2 to see whether its fix actually shipped in the merge.
 
@@ -33,7 +33,7 @@ Answering "which review tickets can close after this merge?" by reading every re
 ## Requirements
 
 - `CLICKUP_API_KEY`, `CLICKUP_API`, and `ISLA_LIST` must be **exported** (not just set) in the environment before sourcing `clickup-tasks.sh` — a plain shell variable won't be visible to it even if it was set via `source ~/.bashrc`. No default API key ships with this skill; `clickup-tasks.sh` will error out immediately if `CLICKUP_API_KEY` or `ISLA_LIST` isn't exported, telling you which one is missing.
-- `latest-staging-commits.sh` expects a `BACKLINK-MANAGER` git checkout to exist somewhere under `/opt/test` (it searches for it) and a writable `/opt/rundir/weekly-presentations` directory for its checkpoint state file. If either is missing on the machine you're running on, the script will fail with a clear error.
+- `latest-staging-commits.sh` expects a `BACKLINK-MANAGER` git checkout to exist somewhere under `/opt/test` (it searches for it) and a writable `/opt/rundir/weekly-clickup-review` directory for its checkpoint state file. If either is missing on the machine you're running on, the script will fail with a clear error.
 
 ## Gotchas
 
