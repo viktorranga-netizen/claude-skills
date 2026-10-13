@@ -1,1 +1,95 @@
-/opt/scripts/backlinks-mgr/backlinks-mgr-branch
+#!/usr/bin/env bash
+
+#AI AGENTS: Simple procedure for creating a new branch.
+
+if [[ -z "${_BASHRC_SOURCED}" ]]; then
+    source $HOME/.bashrc_vars
+fi
+
+function bl_pwd_is_git_repo() {
+    if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+        echo "Error: Not a Git repository." >&2
+        exit 1
+    else
+        echo "yes"
+    fi
+}
+
+function bl_is_workspace_disposable() {
+    CHECK_PWD_FOR_TEST=$(echo $PWD | grep -Ec "/opt/test")
+    if [ "$CHECK_PWD_FOR_TEST" -lt 1 ]; then
+        exit 1
+    else
+        echo "yes"
+    fi
+}
+
+function bl_slugify() {
+    echo "$1" | awk '{ print lcase(tolower($0)) } function lcase(str) { gsub(/[^a-z0-9]/, "-", str); return str }' | sed -E 's/-+/-/g; s/^-|-$//g'
+}
+
+function bl_create_new_branch() {
+    PREFIX=$1
+    DESCRIPTION=$2
+    CLICKUP_ID=$3
+    AUTHOR="ParadiseMediaOrg"
+    REPO="BACKLINK-MANAGER"
+
+    if [ -z "$PREFIX" ] || [ -z "$DESCRIPTION" ]; then
+        exit 1
+    fi
+
+    PREFIX=$(slugify "$PREFIX")
+    DESCRIPTION=$(slugify "$DESCRIPTION")
+
+    if [ -n "$CLICKUP_ID" ]; then
+        CLICKUP_ID=$(slugify "$CLICKUP_ID")
+        NEW_BRANCH_NAME="${PREFIX}-${CLICKUP_ID}-${DESCRIPTION}"
+    else
+        NEW_BRANCH_NAME="${PREFIX}-${DESCRIPTION}"
+    fi
+
+    if ! echo "$NEW_BRANCH_NAME" | grep -Eq '^(fix|chore|feat|bug|test)(-[a-z0-9]+)?-[a-z0-9-]+$'; then
+        exit 1
+    fi
+
+    bl_is_workspace_disposable
+    bl_pwd_is_git_repo
+    
+    git checkout staging && git pull
+
+    if [ "$?" -ne  0 ]; then
+        exit 1
+    fi
+
+    REF=$(curl -s -H "Authorization: Bearer $GITHUB_API_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$AUTHOR/$REPO/git/ref/heads/staging" | grep -o "sha.*" | sed -E 's/sha":\s"([0-9a-z]+)",/\1/')
+
+    IS_REF_GOOD=$(echo "$REF" | awk '{ORS=""}1' | wc -c)
+
+    if [ $REF - ne 40 ]; then
+        exit 1
+    fi
+
+    curl -s -X POST -H "Authorization: token $GITHUB_API_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$AUTHOR/$REPO/git/refs" -d "{\"ref\":\"refs/heads/$NEW_BRANCH_NAME\", \"sha\":\"$REF\"}"
+
+    if [ "$?" -ne 0 ]; then
+        exit 1
+    fi
+
+    git checkout --track origin/$NEW_BRANCH_NAME   
+}
+
+function bl_switch_to_old_branch() {
+    bl_is_workspace_disposable
+    bl_pwd_is_git_repo
+
+    OLD_BRANCH_NAME=$1
+    git checkout staging && git pull
+
+    if [ "$?" -ne 0 ]; then
+        exit 1
+    fi
+
+    git checkout $OLD_BRANCH_NAME
+    git merge staging
+}
