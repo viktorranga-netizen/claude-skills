@@ -39,11 +39,11 @@ function bl_create_new_branch() {
         exit 1
     fi
 
-    PREFIX=$(slugify "$PREFIX")
-    DESCRIPTION=$(slugify "$DESCRIPTION")
+    PREFIX=$(bl_slugify "$PREFIX")
+    DESCRIPTION=$(bl_slugify "$DESCRIPTION")
 
     if [ -n "$CLICKUP_ID" ]; then
-        CLICKUP_ID=$(slugify "$CLICKUP_ID")
+        CLICKUP_ID=$(bl_slugify "$CLICKUP_ID")
         NEW_BRANCH_NAME="${PREFIX}-${CLICKUP_ID}-${DESCRIPTION}"
     else
         NEW_BRANCH_NAME="${PREFIX}-${DESCRIPTION}"
@@ -66,7 +66,7 @@ function bl_create_new_branch() {
 
     IS_REF_GOOD=$(echo "$REF" | awk '{ORS=""}1' | wc -c)
 
-    if [ $REF - ne 40 ]; then
+    if [ $IS_REF_GOOD -ne 40 ]; then
         exit 1
     fi
 
@@ -76,7 +76,7 @@ function bl_create_new_branch() {
         exit 1
     fi
 
-    git checkout --track origin/$NEW_BRANCH_NAME   
+    git fetch && git checkout --track origin/$NEW_BRANCH_NAME   
 }
 
 function bl_switch_to_old_branch() {
