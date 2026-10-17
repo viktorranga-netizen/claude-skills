@@ -2,13 +2,10 @@
 
 # AI AGENTS: Gets list of ClickUp tasks that are in review for ISLA/Backlinks Manager project. source this file for usage.
 #
-# Requires CLICKUP_API_KEY, CLICKUP_API, and ISLA_LIST to be exported in the environment.
-# No default key is shipped with this skill — set these yourself before sourcing.
 
-: "${CLICKUP_API_KEY:?CLICKUP_API_KEY must be exported before sourcing clickup-tasks.sh}"
-CLICKUP_API="${CLICKUP_API:-https://api.clickup.com/api/v2}"
-: "${ISLA_LIST:?ISLA_LIST must be exported before sourcing clickup-tasks.sh}"
-
+if [[ -z "${_BASHRC_SOURCED}" ]]; then
+    source $HOME/.bashrc_vars
+fi
 
 function clickup_get_tasks() {
     curl -s -G -H "Authorization: $CLICKUP_API_KEY" "$CLICKUP_API/list/$ISLA_LIST/task" --data-urlencode "statuses[]=review" | perl -MJSON::PP -0777 -ne 'print "$_->{id};;$_->{name}\n" for @{decode_json($_)->{tasks}}'
