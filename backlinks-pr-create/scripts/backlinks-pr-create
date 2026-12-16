@@ -1,1 +1,174 @@
-/opt/scripts/backlinks-mgr/backlinks-pr-create
+#!/usr/bin/env bash
+
+#AI AGENTS: Open a PR into staging for a pushed branch. Source this file, then bl_pr_new_body, then bl_create_pr.
+# Only run bl_create_pr when the user asked for the PR to be opened (it publishes).
+
+if [[ -z "${_BASHRC_SOURCED}" ]]; then
+    source $HOME/.bashrc_vars
+fi
+
+BL_PR_REPO="ParadiseMediaOrg/BACKLINK-MANAGER"
+BL_PR_BASE="staging"
+# The PR body templates belong to the skill (templates/bugfix.md, templates/other.md). Their "## " lines are the mandatory headings.
+BL_PR_TEMPLATE_DIR="${BL_PR_TEMPLATE_DIR:-$HOME/.claude/skills/backlinks-pr-create/templates}"
+
+function bl_pr_required_headings() {
+    case "$1" in
+        bugfix|other) ;;
+        *) echo "Error: kind must be bugfix or other." >&2; return 1 ;;
+    esac
+    if [[ ! -s "$BL_PR_TEMPLATE_DIR/$1.md" ]]; then
+        echo "Error: template $BL_PR_TEMPLATE_DIR/$1.md is missing." >&2
+        return 1
+    fi
+    grep '^## ' "$BL_PR_TEMPLATE_DIR/$1.md"
+}
+
+# bl_pr_new_body <bugfix|other> <out_file>: start a body from the template. Never overwrites the template.
+function bl_pr_new_body() {
+    TYPE="$1"
+    OUT="$2"  #mktemp into /tmp
+    if [[ -z "$TYPE" || -z "$OUT" ]]; then
+        echo "Usage: bl_pr_new_body <bugfix|other> <out_file>" >&2
+        return 1
+    fi
+    bl_pr_required_headings "$TYPE" > /dev/null || return 1
+    cat "${BL_PR_TEMPLATE_DIR}/${TYPE}.md" > "$OUT" && echo "Template copied to $OUT. Replace every <fill in: ...> line."
+}
+
+# A title starts with a type ("fix: ...") or with a ClickUp task id ("17u59njay7j: ..."; lowercase letters and digits, at least one digit).
+function bl_pr_title_ok() {
+    [[ "$1" =~ ^(feat|fix|refactor|chore|docs|test):\  ]] || [[ "$1" =~ ^[a-z0-9]{0,10}[0-9][a-z0-9]{0,10}:\  ]]
+}
+
+function _bl_create_pr() {
+    TYPE="$1" 
+    TITLE="$2" 
+    DESC_FILE="$3" 
+    HEAD="$4"
+
+    if [[ -z "$TYPE" || -z "$TITLE" || -z "$DESC_FILE" ]]; then
+        echo "Usage: bl_create_pr <bugfix|other> <title> <description file> [head_branch]" >&2
+        return 1
+    fi
+    if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+        echo "Error: Not a Git repository." >&2
+        return 1
+    fi
+    if [[ ! "$PWD" =~ ^/opt/test ]]; then
+        echo "Error: git repo is expected to be within /opt/test/" >&2
+        return 1
+    fi
+    if [[ -z "${GITHUB_API_TOKEN}" ]]; then
+        echo "Error: \$GITHUB_API_TOKEN is not set" >&2
+        return 1
+    fi
+
+    REPO_ROOT=$(git rev-parse --show-toplevel)
+    cd "$REPO_ROOT" || return 1
+
+    if [[ -z "$HEAD" ]]; then 
+        HEAD=$(git branch --show-current)
+    fi
+    if [[ -z "$HEAD" ]]; then
+        echo "Error: no branch checked out (detached HEAD)." >&2
+        return 1
+    fi
+    if [[ "$HEAD" == "main" || "$HEAD" == "staging" ]]; then
+        echo "Error: HEAD is $HEAD. Regular development PRs come from a fix-/feat- branch into staging." >&2
+        return 1
+    fi
+
+    # PR Desc, it is the cheapest thing to get wrong: non-empty, every template heading present, no placeholder left.
+    if [[ ! -s "$DESC_FILE" ]]; then
+        echo "Error: \$DESC_FILE is missing or empty." >&2
+        return 1
+    fi
+    MISSING=0
+    HEADINGS=$(bl_pr_required_headings "$TYPE") || return 1
+    while IFS= read -r h; do
+        if ! grep -qxF -- "$h" "$DESC_FILE"; then
+            echo "Error: body is missing the heading: $h" >&2
+            MISSING=1
+        fi
+    done <<< "$HEADINGS"
+    if [[ "$MISSING" -eq 1 ]]; then
+        return 1
+    fi
+    if grep -qF '<fill in' "$DESC_FILE"; then
+        echo "Error: body still contains an unfilled <fill in: ...> placeholder (GitHub would hide it)." >&2
+        return 1
+    fi
+
+    # The branch has to be pushed, and the remote tip has to be what is checked out.
+    git fetch -q origin main staging "$HEAD" 2>/dev/null
+    if ! git rev-parse --verify -q "origin/$HEAD" > /dev/null; then
+        echo "Error: origin/$HEAD does not exist... if a remote branch does not yet exist, create one, and repoint this branch at it." >&2
+        return 1
+    fi
+    if [[ "$HEAD" == "$(git branch --show-current)" && "$(git rev-parse HEAD)" != "$(git rev-parse "origin/$HEAD")" ]]; then
+        echo "Error: local $HEAD and origin/$HEAD differ (unpushed or unmerged commits). Push or merge first." >&2
+        return 1
+    fi
+
+    # The same branch policy check CI runs (Github.md: Local GitHub Checks Before Push).
+    if ! BASE_REF="$BL_PR_BASE" HEAD_REF="$HEAD" bash .github/scripts/check_branch_policy.sh; then
+        echo "Error: branch policy check failed." >&2
+        return 1
+    fi
+
+    if ! bl_pr_title_ok "$TITLE"; then
+        echo "Warning: title should start with a type (feat|fix|refactor|chore|docs|test) or a ClickUp task id, followed by ': ' (see Github.md)." >&2
+    fi
+
+    # Already open? Say so, do not open a second one.
+    EXISTING=""
+    BL_PR_REPO_OWNER=$(echo "$BL_PR_REPO" | sed 's~/.*~~')
+    EXISTING=$(curl -sS -m 20 -H "Authorization: Bearer $GITHUB_API_TOKEN" -H "Accept: application/vnd.github+json" \
+        "https://api.github.com/repos/$BL_PR_REPO/pulls?head=${BL_PR_REPO_OWNER}:$HEAD&state=open" \
+        | perl -MJSON::PP -0777 -ne '
+            my $d = decode_json($_);
+            if (ref $d ne "ARRAY") { print "ERROR $d->{message}\n"; exit 1 }
+            print "$d->[0]{html_url}\n" if @$d;')
+    if [[ "$EXISTING" == ERROR* ]]; then
+        EX_ERR=$(echo "$EXISTING" | sed 's/^ERROR //')
+        echo "GitHub error: ${EX_ERR}" >&2
+        return 1
+    fi
+    if [[ -n "$EXISTING" ]]; then
+        echo "Already open: $EXISTING"
+        return 0
+    fi
+
+    RESP=$(PR_TITLE="$TITLE" PR_HEAD="$HEAD" PR_BASE="$BL_PR_BASE" PR_BODY_FILE="$DESC_FILE" \
+        perl -MJSON::PP -e '
+            local $/;
+            open my $fh, "<:encoding(UTF-8)", $ENV{PR_BODY_FILE} or die $!;
+            my $body = <$fh>;
+            print encode_json({ title => $ENV{PR_TITLE}, head => $ENV{PR_HEAD}, base => $ENV{PR_BASE}, body => $body });
+        ' | curl -sS -m 30 -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GITHUB_API_TOKEN" \
+            "https://api.github.com/repos/$BL_PR_REPO/pulls" \
+            --data-binary @- -w '\n%{http_code}')
+    CODE=$(printf '%s\n' "$RESP" | sed '$!d')
+    JSON=$(printf '%s\n' "$RESP" | sed '$d')
+
+    printf '%s' "$JSON" | perl -MJSON::PP -0777 -ne '
+        my $d = decode_json($_);
+        if ($d->{html_url}) { print "$d->{html_url}\n"; exit 0 }
+        print "GitHub error: $d->{message}\n";
+        for my $e (@{ $d->{errors} || [] }) { print "  - ", (ref $e ? ($e->{message} // encode_json($e)) : $e), "\n" }
+        exit 1'
+    RESULT_CODE=${PIPESTATUS[1]}
+    if [[ "$RESULT_CODE" -ne 0 ]]; then
+         echo "(HTTP $CODE)" >&2
+    fi
+    return "$RESULT_CODE"
+}
+
+# bl_create_pr <bugfix|other> <title> <body_file> [head_branch]
+# Runs in a subshell so the cd to the repo root does not leak into the caller's shell.
+function bl_create_pr() {
+    ( _bl_create_pr "$@" )
+}
