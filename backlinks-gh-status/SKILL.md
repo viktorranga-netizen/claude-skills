@@ -1,6 +1,6 @@
 ---
 name: backlinks-gh-status
-description: Read-only GitHub status checks for BACKLINK-MANAGER — (1) the CI check runs (branch-policy, frontend-quality, backend-quality) for the commit currently checked out, to confirm every row passed before merging a PR, and (2) the last staging-deploy workflow runs, to confirm a merged PR's staging Cloud Build + deploy succeeded. Use this instead of hand-rolling curl/gh calls whenever the user asks whether a PR's checks are green, whether it is safe to merge, or whether the staging deploy after a merge worked. Never merges, never writes. Script here is a symlink to the canonical copy in /opt/scripts/backlinks-mgr — edit that, not this.
+description: Read-only GitHub status for BACKLINK-MANAGER - are the checked-out branch's PR checks green (before merging), and did the staging deploy succeed (after merging). Use when asked if checks pass, if it is safe to merge, or if staging deployed. Script is a symlink into /opt/scripts/backlinks-mgr; edit that.
 ---
 
 # Backlinks GitHub status
