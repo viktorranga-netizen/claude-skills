@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+
+#AI AGENTS: Read-only GitHub status checks for BACKLINK-MANAGER. Source this file, then call a function.
+
+if [[ -z "${_BASHRC_SOURCED}" ]]; then
+    source $HOME/.bashrc_vars
+fi
+
+# Check runs (CI) for the commit currently checked out.
+# Needs to be ON the branch that is making the PR, and that commit has to be pushed.
+function github_pr_action_status() {
+
+    if ! git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+        echo "Error: Not a Git repository." >&2
+        return 1
+    fi
+
+    if [[ -z "${GITHUB_API_TOKEN}" ]]; then
+        echo "Error: GITHUB_API_TOKEN is not set (expected in ~/.bashrc_vars)." >&2
+        return 1
+    fi
+
+    COMMIT=$(git rev-parse HEAD)
+
+    curl -s -H "Authorization: Bearer $GITHUB_API_TOKEN"   -H "Accept: application/vnd.github+json" https://api.github.com/repos/ParadiseMediaOrg/BACKLINK-MANAGER/commits/$COMMIT/check-runs | perl -MJSON::PP -0777 -ne '
+    my $d = decode_json($_);
+    if ($d->{message}) { print "GitHub error: $d->{message}\n"; exit 1; }
+    if (!@{$d->{check_runs}}) { print "No check runs for this commit (is it pushed?)\n"; exit 0; }
+    for my $r (@{$d->{check_runs}}) {
+        printf "%-20s %-10s %s\n", $r->{name}, $r->{status}, $r->{conclusion} // "-";
+    }'
+
+}
+
+# Last 3 runs of the staging deploy workflow (staging-deploy.yml, which waits on the staging Cloud Build).
+# Runs on every push to staging, so a merged PR shows up here as "Merge pull request #N ...".
+function github_staging_post_pr_deployment_check() {
+
+    if [[ -z "${GITHUB_API_TOKEN}" ]]; then
+        echo "Error: GITHUB_API_TOKEN is not set (expected in ~/.bashrc_vars)." >&2
+        return 1
+    fi
+
+    curl -sS -m 20   -H "Authorization: Bearer $GITHUB_API_TOKEN"   -H "Accept: application/vnd.github+json"   "https://api.github.com/repos/ParadiseMediaOrg/BACKLINK-MANAGER/actions/workflows/staging-deploy.yml/runs?per_page=3" | perl -pe 's/[^\x00-\x7F]//g' | perl -MJSON::PP -0777 -ne '
+    my $d = decode_json($_);
+    if ($d->{message}) { print "GitHub error: $d->{message}\n"; exit 1; }
+    for my $r (@{$d->{workflow_runs}}) {
+        printf "%-60s %-10s %s\n", substr($r->{display_title}, 0, 58), $r->{status}, $r->{conclusion} // "-";
+    }'
+}
